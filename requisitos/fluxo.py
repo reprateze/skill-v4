@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """
-requisitos.fluxo — faz a ponte entre a habilidade do Gemini (requisitos-extracao) e os scripts locais.
+requisitos.fluxo — faz a ponte entre as habilidades do Gemini e os scripts locais.
 
-O fluxo tem UMA conversa no Gemini, em três turnos. A IA lê a reunião uma vez:
-  turno 1  contexto, objetivo, requisitos e pendências
-  turno 2  critérios de aceite
-  turno 3  escopo e cobertura do roteiro
+Duas habilidades, cada uma com o seu papel:
+  requisitos-extracao  UMA conversa, três turnos. A IA lê a reunião uma vez:
+    turno 1  contexto, objetivo, requisitos e pendências
+    turno 2  critérios de aceite
+    turno 3  escopo, cobertura do roteiro e falas importantes que ficaram de fora
+  requisitos-revisao   opcional, conversa NOVA depois do documento: revisão independente. Lê a reunião e o
+                       requisitos.json e só aponta problemas (Anexo E); não reescreve nada.
 Depois de cada turno, este script:
   1. guarda a resposta bruta em respostas/;
   2. separa os blocos JSON (aceita a resposta dividida em vários blocos ou com CONTINUA) e junta;
   3. roda o resolvedor (troca {"trecho": ...} por ID e horário da fala) e o validador no conjunto até aqui;
   4. se der erro: grava correcao.txt (e copia) com a mensagem para colar NA MESMA conversa;
-  5. depois do turno 3: grava requisitos.json, falas-sem-citacao.md, validacao.md e o documento (Markdown e Word).
+  5. depois do turno 3: grava requisitos.json, falas-sem-citacao.md, validacao.md e o documento (Markdown e Word);
+     depois da revisão, monta o documento de novo com o Anexo E.
 
 Comandos (a resposta pode ser arquivo ou "-" para ler da entrada padrão):
   python -m requisitos 0 TRANSCRICAO [--nome "Nome da reunião"]   Etapa 0 (script): numera e limpa
@@ -19,6 +23,8 @@ Comandos (a resposta pode ser arquivo ou "-" para ler da entrada padrão):
   python -m requisitos 1 RESPOSTA...                              turno 1 (requisitos e pendências)
   python -m requisitos 2 RESPOSTA...                              turno 2 (critérios de aceite)
   python -m requisitos 3 RESPOSTA...                              turno 3 (escopo e cobertura) e documento final
+  python -m requisitos revisao                                     prepara os anexos da revisão (opcional)
+  python -m requisitos revisao RESPOSTA...                         confere a revisão e refaz o documento com o Anexo E
   python -m requisitos documento                                   remonta o documento a partir dos turnos aprovados
   python -m requisitos status                                      o que já foi feito e o que falta
 
@@ -52,6 +58,9 @@ EXPORTAR = "requisitos.documento.word"
 LIMITE_TESTADO_SEG = 2 * 3600  # acima disso o fluxo funciona, mas não foi medido contra gabarito
 
 HABILIDADE = "requisitos-extracao"
+HABILIDADE_REVISAO = "requisitos-revisao"
+REVISAO = "revisao.json"
+MAX_APONTAMENTOS = 10
 TURNOS = {
     1: ("requisitos e pendências", ["contexto", "requisitos", "pendencias"], "turno-1.json"),
     2: ("critérios de aceite", ["criterios_aceite"], "turno-2.json"),
@@ -62,9 +71,9 @@ SAIDAS_FINAIS = ("requisitos.json", "validacao.md", "falas-sem-citacao.md", "lev
                  "levantamento-requisitos-nomes-reais.docx")
 
 MSG_CORRECAO = (
-    "O script local apontou problemas no turno {n}. Corrija SOMENTE os itens abaixo, copiando os trechos "
-    "literalmente da transcricao.md anexada, e devolva o JSON COMPLETO do turno {n} no mesmo formato "
-    "(linha ARQUIVO: turno-{n}.json + bloco de código). Não resuma nem omita o que já estava certo.\n\n"
+    "O script local apontou problemas {qual}. Corrija SOMENTE os itens abaixo, copiando os trechos "
+    "literalmente da transcricao.md anexada, e devolva o JSON COMPLETO {qual} no mesmo formato "
+    "(linha ARQUIVO: {arquivo} + bloco de código). Não resuma nem omita o que já estava certo.\n\n"
 )
 
 
@@ -79,17 +88,17 @@ class Fluxo:
     def turno_ok(self, n):
         return (self.p / TURNOS[n][2]).exists()
 
-    def enviar(self, arquivos):
+    def enviar(self, arquivos, habilidade=HABILIDADE):
         destino = self.p / "enviar"
         if destino.exists():
             shutil.rmtree(destino)
         destino.mkdir(parents=True)
         for a in arquivos:
             shutil.copy(a, destino / a.name)
-        print(f"\n>>> PRÓXIMO: conversa NOVA no Gemini, com @{HABILIDADE} no pedido, anexando os arquivos de:\n    {destino}")
+        print(f"\n>>> PRÓXIMO: conversa NOVA no Gemini, com @{habilidade} no pedido, anexando os arquivos de:\n    {destino}")
         for a in sorted(destino.iterdir()):
             print(f"      - {a.name}")
-        if not self.roteiro():
+        if habilidade == HABILIDADE and not self.roteiro():
             print("    (sem roteiro.* na pasta: a cobertura do roteiro fica vazia)")
 
 
@@ -124,7 +133,9 @@ def ler_respostas(caminhos, f: Fluxo, rotulo):
 
 
 def correcao(f: Fluxo, n, relatorio: str):
-    texto = MSG_CORRECAO.format(n=n) + relatorio.strip() + "\n"
+    """n = número do turno ou "revisao"."""
+    qual, arquivo = ("da revisão", REVISAO) if n == "revisao" else (f"do turno {n}", TURNOS[n][2])
+    texto = MSG_CORRECAO.format(qual=qual, arquivo=arquivo) + relatorio.strip() + "\n"
     (f.p / "correcao.txt").write_text(texto, encoding="utf-8")
     copiou = " (já copiada para a área de transferência)" if sistema.copiar(texto) else ""
     print(f"\n!!! Deu erro. Cole na MESMA conversa do Gemini a mensagem de {f.p / 'correcao.txt'}{copiou}.")
@@ -149,13 +160,16 @@ def mostrar_avisos(relatorio_validador: str):
             print(f"      - {av.split(' e nenhuma')[0]}")
 
 
-def conjunto(f: Fluxo, ate, rascunho=None):
-    """Junta os turnos aprovados até 'ate'. rascunho: o turno 'ate' ainda em conferência (em rascunhos/)."""
+def conjunto(f: Fluxo, ate, rascunho=None, revisao=None):
+    """Junta os turnos aprovados até 'ate'. rascunho: o turno 'ate' ainda em conferência (em rascunhos/).
+    revisao: o arquivo da revisão (aprovada ou em conferência); os apontamentos entram como apontamentos_revisao."""
     def arq(n):
         return rascunho if (rascunho and n == ate) else f.p / TURNOS[n][2]
     dicts = [json.loads(arq(n).read_text(encoding="utf-8")) for n in range(1, ate + 1) if arq(n).exists()]
     d = juntar(dicts)
     d.pop("turno", None)
+    if revisao and revisao.exists():
+        d["apontamentos_revisao"] = json.loads(revisao.read_text(encoding="utf-8")).get("apontamentos", [])
     d["reuniao"] = json.loads((f.saida / "falas.json").read_text(encoding="utf-8"))["reuniao"]
     return d
 
@@ -249,6 +263,7 @@ def turno(f: Fluxo, n, a):
             substituidos.mkdir(exist_ok=True)
             shutil.move(str(velho), str(substituidos / velho.name))
             print(f"    (o turno {depois} anterior foi para rascunhos/substituidos: peça-o de novo ao Gemini)")
+    descartar_revisao(f)  # a revisão olhou o documento anterior: não vale para o novo
     for velho in SAIDAS_FINAIS:
         if n < 3 and (f.p / velho).exists():
             (f.p / velho).unlink()
@@ -259,18 +274,82 @@ def turno(f: Fluxo, n, a):
     documento(f, a)
 
 
+def descartar_revisao(f: Fluxo):
+    (f.p / ".revisao").unlink(missing_ok=True)
+    velho = f.p / REVISAO
+    if velho.exists():
+        substituidos = f.p / "rascunhos" / "substituidos"
+        substituidos.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(velho), str(substituidos / velho.name))
+        print("    (a revisão anterior foi para rascunhos/substituidos: se quiser, faça-a de novo no documento novo)")
+
+
+def revisao(f: Fluxo, a):
+    """Sem resposta: prepara os anexos da conversa de revisão. Com resposta: confere e refaz o documento."""
+    if not all(f.turno_ok(n) for n in TURNOS) or not (f.p / "requisitos.json").exists():
+        sys.exit("A revisão é feita sobre o documento pronto: termine os três turnos antes.")
+    if not a.args:
+        (f.p / ".revisao").write_text("ok\n", encoding="utf-8")
+        f.enviar([f.p / "transcricao.md", f.p / "requisitos.json", f.p / "participantes.md"], HABILIDADE_REVISAO)
+        print("    Depois: python -m requisitos revisao resposta.txt")
+        return
+    dicts, erro = blocos_json(unidade="revisão", textos=ler_respostas(a.args, f, "revisao"))
+    if erro:
+        correcao(f, "revisao", erro)
+        return
+    d = juntar(dicts)
+    aps = d.get("apontamentos")
+    if not isinstance(aps, list):
+        dica = " A resposta parece ser de um turno da extração, não da revisão." if "turno" in d else ""
+        correcao(f, "revisao", f"Faltou no JSON da revisão: apontamentos (lista, pode ser vazia).{dica}")
+        return
+    if any(isinstance(d.get(k), list) for k in ("requisitos", "criterios_aceite", "pendencias", "escopo")):
+        correcao(f, "revisao", "A revisão não corrige o levantamento: devolva só a lista de apontamentos, sem "
+                               "requisitos, critérios, pendências ou escopo reescritos.")
+        return
+    if len(aps) > MAX_APONTAMENTOS:
+        correcao(f, "revisao", f"A revisão trouxe {len(aps)} apontamentos; o máximo é {MAX_APONTAMENTOS}. Deixe só "
+                               "os mais importantes, com base clara na transcrição.")
+        return
+    (f.p / "rascunhos").mkdir(exist_ok=True)
+    rasc = f.p / "rascunhos" / REVISAO
+    rasc.write_text(json.dumps({"etapa": "revisao", "apontamentos": aps}, ensure_ascii=False, indent=2),
+                    encoding="utf-8")
+    resolvido = f.p / "rascunhos" / ("resolvido-" + REVISAO)
+    resolvido.unlink(missing_ok=True)
+    cod, out = rodar([RESOLVER, rasc, "--base", "saida/transcricao.md", "--saida", resolvido.relative_to(f.p),
+                      "--saida-relatorio", "correcao-resolvedor.md"], f.p)
+    print(f"Resolvedor: {out.splitlines()[0] if out else ''}")
+    if cod != 0:
+        correcao(f, "revisao", out)
+        return
+    parcial = f.p / "rascunhos" / "conjunto.json"
+    parcial.write_text(json.dumps(conjunto(f, 3, revisao=resolvido), ensure_ascii=False, indent=2), encoding="utf-8")
+    cod, out = validar(f, [parcial.relative_to(f.p)], "turnos 1 a 3 + revisão")
+    if cod != 0:
+        correcao(f, "revisao", so_erros(out))
+        com_erro = f.p / "rascunhos" / "com-erro"
+        com_erro.mkdir(exist_ok=True)
+        shutil.move(str(resolvido), str(com_erro / REVISAO))
+        return
+    shutil.move(str(resolvido), str(f.p / REVISAO))
+    (f.p / ".revisao").unlink(missing_ok=True)
+    print(f"Revisão OK: {len(aps)} apontamento(s) para o analista (Anexo E).")
+    documento(f, a)
+
+
 def documento(f: Fluxo, a):
     if not all(f.turno_ok(n) for n in TURNOS):
         sys.exit("Faltam turnos aprovados: rode python -m requisitos status.")
-    (f.p / "requisitos.json").write_text(json.dumps(conjunto(f, 3), ensure_ascii=False, indent=2) + "\n",
-                                         encoding="utf-8")
+    (f.p / "requisitos.json").write_text(
+        json.dumps(conjunto(f, 3, revisao=f.p / REVISAO), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     cod, out = validar(f, ["requisitos.json"], "conjunto final", ["--saida-relatorio", "validacao.md"])
     if cod != 0:
         print(so_erros(out))
         sys.exit("O conjunto final tem erro (veja acima). Corrija o turno indicado e rode o turno de novo.")
     cod, out = rodar([PONTOS, "--transcricao", "saida/transcricao.md", "--json", "requisitos.json",
                       "--saida", "falas-sem-citacao.md"], f.p)
-    print(f"Revisão: {out}")
+    print(f"Falas sem citação: {out}")
     cod, out = rodar([DOCUMENTO, "requisitos.json", "--saida", "levantamento-requisitos.md",
                       "--validacao", "validacao.md", "--revisao", "falas-sem-citacao.md",
                       "--transcricao", "saida/transcricao.md"], f.p)
@@ -289,13 +368,18 @@ def documento(f: Fluxo, a):
             cod2, _ = rodar([EXPORTAR, "levantamento-requisitos-nomes-reais.md"], f.p)
             print("    Com os termos reais (não compartilhe fora da empresa): levantamento-requisitos-nomes-reais.md"
                   + (" e .docx" if cod2 == 0 else ""))
-    print("    Revise começando pelo Anexo A e pelo falas-sem-citacao.md.")
+    print("    Revise começando pelo Anexo A"
+          + (", pelo falas-sem-citacao.md e pelo Anexo E (revisão independente)." if (f.p / REVISAO).exists()
+             else " e pelo falas-sem-citacao.md."))
+    if not (f.p / REVISAO).exists():
+        print("    Opcional: revisão independente numa conversa nova: python -m requisitos revisao")
 
 
 def status(f: Fluxo, a):
     itens = [("Etapa 0 (script)", f.saida / "falas.json"), ("Privacidade", f.p / "privado" / "mapa.json")]
     itens += [(f"Turno {n}: {TURNOS[n][0]}", f.p / TURNOS[n][2]) for n in TURNOS]
-    itens += [("Documento", f.p / "levantamento-requisitos.md")]
+    itens += [("Documento", f.p / "levantamento-requisitos.md"),
+              ("Revisão independente (opcional)", f.p / REVISAO)]
     for rot, c in itens:
         print(f"[{'x' if c.exists() else ' '}] {rot}")
 
@@ -303,7 +387,7 @@ def status(f: Fluxo, a):
 def main():
     sistema.preparar_terminal()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("etapa", choices=["0", "anonimizar", "1", "2", "3", "documento", "status"])
+    ap.add_argument("etapa", choices=["0", "anonimizar", "1", "2", "3", "revisao", "documento", "status"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--pasta", default="execucao-gemini", help="pasta de trabalho (padrão: ./execucao-gemini)")
     ap.add_argument("--nome", help="nome da reunião (etapa 0)")
@@ -313,7 +397,8 @@ def main():
         ap.error(f"a etapa {a.etapa} precisa de um arquivo (ou '-'); veja o uso no topo do arquivo")
     if a.etapa in ("1", "2", "3"):
         return turno(f, int(a.etapa), a)
-    {"0": etapa0, "anonimizar": anonimizar, "documento": documento, "status": status}[a.etapa](f, a)
+    {"0": etapa0, "anonimizar": anonimizar, "revisao": revisao, "documento": documento,
+     "status": status}[a.etapa](f, a)
 
 
 if __name__ == "__main__":

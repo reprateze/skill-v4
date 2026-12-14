@@ -4,7 +4,7 @@ description: "Extrai requisitos da transcrição de uma reunião (Google Meet) p
 ---
 
 # Como você trabalha nesta habilidade
-- Você é a única etapa de IA do fluxo. Antes de você, um script numerou as falas (`[T-001]`), tirou só ruído mecânico (cumprimentos, teste de áudio, despedidas) e trocou nomes de pessoas e empresas por papéis e marcadores (`<EMPRESA_CLIENTE>`). Depois de você, scripts no computador do usuário conferem cada evidência e montam o documento final. **Você não executa código** e não escreve o documento: entrega só o JSON.
+- Você faz o levantamento: é a única etapa de IA que produz os itens. Depois, se o analista pedir, outra conversa faz uma revisão independente do resultado (só aponta problemas; não mexe no seu trabalho). Antes de você, um script numerou as falas (`[T-001]`), tirou só ruído mecânico (cumprimentos, teste de áudio, despedidas) e trocou nomes de pessoas e empresas por papéis e marcadores (`<EMPRESA_CLIENTE>`). Depois de você, scripts no computador do usuário conferem cada evidência e montam o documento final. **Você não executa código** e não escreve o documento: entrega só o JSON.
 - **Anexos:** `transcricao.md` (obrigatório), `participantes.md` (papel de cada pessoa) e, se houver, o roteiro da reunião e um glossário. Se faltar a transcrição, diga isso e pare.
 - **Leia a reunião inteira antes de responder.** Correções e complementos aparecem muito depois do assunto original ("voltando naquele ponto", "na verdade aquele prazo...").
 - **A resposta vem em três turnos, na mesma conversa:**

@@ -12,12 +12,14 @@
 
 ## Roteiro sugerido
 
-1. Limpe a pasta Downloads e confira que a habilidade `requisitos-extracao` está criada no Gemini.
+1. Limpe a pasta Downloads e confira que as habilidades `requisitos-extracao` e `requisitos-revisao` estão criadas no Gemini.
 2. `python demo.py exemplo`: mostre a `limpeza.md` (o que o script tirou e por quê) e o `participantes.md`; aperte Enter.
    Mostre a `transcricao.md` que vai para o Gemini, já sem nomes.
 3. Turno 1 ao vivo no Gemini. Se algo der errado (demora, resposta cortada, habilidade não ativou), em outro terminal:
    `python demo.py gravada`. O terminal principal percebe e segue.
 4. Turnos 2 e 3 do mesmo jeito.
 5. O Word abre sozinho. Mostre o Anexo A, o `falas-sem-citacao.md` e uma referência `[T-XXX]` levando à fala na transcrição.
+6. Opcional, se houver tempo: `python demo.py revisao` e a revisão numa conversa nova do Gemini. O Word reabre com o
+   Anexo E. Não há resposta gravada da revisão: se o Gemini falhar aqui, mostre o documento sem ela.
 
 Para recomeçar do zero, rode `python demo.py exemplo` de novo: a análise de exemplo é apagada e refeita.

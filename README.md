@@ -1,37 +1,59 @@
-# skill-v3
+# skill-v4: conversa única + revisão independente
 
 Gera o documento de levantamento de requisitos a partir da transcrição de uma reunião do Google Meet, para o analista
-não precisar rever a gravação. A IA (Gemini, por habilidade) lê a reunião uma vez e devolve os itens em JSON, cada um com
-um trecho literal da fala que o sustenta. Scripts Python locais conferem cada trecho e montam o documento.
+não precisar rever a gravação. A IA (Gemini, por habilidades) **lê a reunião uma vez, numa conversa com três turnos**;
+se o analista quiser, **uma segunda conversa revisa o resultado sem mexer nele**. Scripts Python locais conferem cada
+trecho citado e montam o documento.
 
-Em uma frase: **a IA lê a reunião uma vez; os scripts conferem o resto.**
+Esta versão junta o melhor das duas anteriores, que usavam **os mesmos scripts e as mesmas regras de extração**:
+a conversa única do [skill-v3](https://github.com/reprateze/skill-v3) e a revisão independente do
+[skill-v2](https://github.com/reprateze/skill-v2) (ramo `etapas-separadas`). A consolidação separada da v2 saiu.
 
 ## Fluxo
 
 ```
 Transcrição do Meet (.txt ou .docx)
-  -> [script]  Etapa 0: numera as falas ([T-001]...) e tira só ruído certo (cumprimentos, teste de áudio, despedidas)
+  -> [script]  Preparação: numera as falas ([T-001]...) e tira só ruído certo (cumprimentos, teste de áudio, despedidas)
   -> [script]  Privacidade: nomes viram papéis, termos sigilosos viram <MARCADOR>, e-mail/telefone/CPF/CNPJ saem
-  -> [Gemini]  Uma conversa, três turnos: 1) requisitos e pendências  2) critérios de aceite  3) escopo e cobertura
+  -> [Gemini]  Levantamento (conversa nova, três turnos): 1) contexto, objetivo, requisitos e pendências
+               2) critérios de aceite  3) escopo, cobertura e falas importantes que ficaram de fora
   -> [script]  Depois de cada turno: acha a fala de cada trecho citado e confere; o que falhar volta para o Gemini
-  -> [script]  Documento padrão (Markdown e Word) montado a partir do JSON conferido, sem IA
-  -> [analista] Revisão pelo Anexo A e pelo falas-sem-citacao.md
+  -> [script]  Monta o documento padrão (Markdown e Word), sem IA
+  -> [Gemini]  Revisão independente (opcional, conversa nova): lê a reunião e o resultado e só aponta problemas
+  -> [script]  Confere os apontamentos e monta o documento de novo, com o Anexo E
+  -> [analista] Revisão pelo Anexo A, pelo Anexo E e pelo falas-sem-citacao.md
 ```
 
-Por que assim:
+| Etapa | Habilidade | Anexos | O que devolve |
+|---|---|---|---|
+| Turno 1 | `requisitos-extracao` | `transcricao.md`, `participantes.md` | contexto, objetivo, requisitos, pendências |
+| Turno 2 | mesma conversa | nenhum | critérios de aceite |
+| Turno 3 | mesma conversa | nenhum | escopo, cobertura, pendências de "possível requisito não extraído" |
+| Revisão (opcional) | `requisitos-revisao` | `transcricao.md`, `requisitos.json`, `participantes.md` | apontamentos: omissão, status, valor, interpretação, evidência |
 
-- **Uma leitura só.** Uma reunião de 1h30 tem uns 17 mil tokens e cabe com folga numa conversa. Não há partes nem
-  várias passadas da IA pelo mesmo texto.
-- **Três turnos curtos em vez de uma resposta enorme.** O limite do Gemini web está na resposta, não na leitura: o JSON
-  completo de uma reunião de 37 minutos já passa de 80 KB. Dividir em turnos com fronteira clara evita resposta cortada.
-- **O documento sai de script.** O que está no documento é exatamente o que passou na conferência. A IA não tem chance de
-  inventar nada na hora de redigir, e não há uma segunda conversa.
+Por que cada etapa é assim:
+
+- **Extração, critérios e escopo ficam juntos.** Os sinais de que uma parte precisa de um agente próprio são equipe dona
+  diferente, domínio distinto e reutilização por outro agente. Esses três passos não têm nenhum: mesma equipe, mesmas
+  regras de RF/RNF, mesma forma de citar, mesmos scripts. Separados (como na v2), a consolidação lia só um recorte da
+  reunião; juntos, critérios e escopo são escritos por quem leu a reunião inteira. Na medição de 10/12/2026, separar em
+  etapas não mudou a interpretação: as duas formas erraram nos mesmos pontos.
+- **Três turnos, e não uma resposta só.** O limite do Gemini web está no tamanho da resposta, não da leitura: o JSON
+  completo de uma reunião de 37 minutos já passa de 80 KB. Turnos com fronteira clara evitam resposta cortada.
+- **A revisão é a única etapa separada.** Ela tem outro papel (não produz nada, só aponta) e o valor dela está em ser
+  independente: uma conversa nova, que não viu o levantamento sendo feito. Na mesma conversa, o modelo tende a confirmar
+  o que escreveu. É o princípio de QA: quem testa não é quem desenvolveu. Não altera nada: cada apontamento vai para o
+  Anexo E e o analista decide. É opcional porque custa uma segunda leitura da reunião. Travas: no máximo 10
+  apontamentos; o script recusa levantamento reescrito; refazer um turno descarta a revisão antiga.
+- **A validação não é um agente.** É feita por script (resolvedor e validador), é determinística e roda depois de cada
+  turno e da revisão.
+- **O documento sai de script.** O que está no documento é exatamente o que passou na conferência.
 - **Trecho literal, nunca ID digitado.** O modelo copia um trecho curto da fala (`{"trecho": "..."}`) e o
-  o resolvedor acha a fala e põe `[T-034] [00:05:00]`. Trecho que não existe não passa. Muletas como "né" e
-  "tipo" são ignoradas ao comparar, porque a IA recebe a fala crua.
+  resolvedor acha a fala e põe `[T-034] [00:05:00]`. Trecho que não existe não passa. Muletas como "né" e "tipo" são
+  ignoradas ao comparar, porque a IA recebe a fala crua.
 
 O limite dos scripts: eles conferem que cada citação existe e aponta para a fala certa, não que a interpretação está certa.
-Uma regra resumida com o sentido trocado, mas citando a fala correta, passa. Por isso existe a revisão do analista.
+Por isso existem a revisão independente e a revisão do analista.
 
 ## O código
 
@@ -54,29 +76,26 @@ Regras da organização:
 
 ## Como usar
 
-Precisa de Python 3.10 ou mais novo. Não há dependências externas. Antes da primeira vez, crie a habilidade no Gemini
-(veja `gemini/COMO-USAR.md`).
+Precisa de Python 3.10 ou mais novo. Não há dependências externas. Antes da primeira vez, crie as duas habilidades no
+Gemini (veja `gemini/COMO-USAR.md`).
 
 ### Modo ao vivo (recomendado)
 
 ```bash
 python demo.py nova reuniao.txt --nome "Nome da reunião"
+python demo.py revisao        # opcional, depois do documento: revisão independente
 ```
 
-O terminal guia cada passo: abre o `participantes.md` e o `sigilosos.txt` para você preencher, copia o pedido de cada
-turno e confere sozinho cada arquivo que você baixar do Gemini. Se parar com Ctrl+C, `python demo.py` volta de onde estava.
+O terminal para na privacidade (você preenche o papel de cada pessoa e os termos sigilosos e aperta Enter) e depois
+acompanha a pasta de downloads. No turno 1 ele copia o pedido e abre a pasta com os anexos: no Gemini é abrir uma
+conversa nova, Ctrl+V, arrastar os arquivos e baixar a resposta. Nos turnos 2 e 3 é só Ctrl+V na mesma conversa. Se a
+conferência reprovar, a correção já fica copiada para colar na mesma conversa. No fim, o Word abre sozinho. A revisão
+usa uma conversa nova, com os anexos que o terminal indica.
 
-No Windows, no PowerShell, dentro da pasta do projeto: `py -3 demo.py nova reuniao.docx --nome "Nome da reunião"`.
+Para ver o fluxo com a reunião de exemplo: `python demo.py exemplo`. Plano B, sem Gemini: `python demo.py gravada` em
+outro terminal (veja `demo/LEIA-ME.md`).
 
-### Demonstração
-
-```bash
-python demo.py exemplo
-```
-
-Usa a reunião fictícia `demo/reuniao-exemplo.txt` (37 minutos, com armadilhas) e já traz o `participantes.md` e o
-`sigilosos.txt` preenchidos. Se o Gemini falhar ao vivo, `python demo.py gravada` (em outro terminal) usa a resposta
-gravada do turno atual. Detalhes em `demo/LEIA-ME.md`.
+No Windows, use `py -3` no lugar de `python`, no PowerShell, dentro da pasta do projeto.
 
 ### Linha de comando
 
@@ -86,37 +105,28 @@ python -m requisitos 0 reuniao.txt --nome "Nome da reunião" --pasta execucoes/m
 python -m requisitos anonimizar --pasta execucoes/minha-reuniao
 python -m requisitos 1 resposta-turno-1.txt --pasta execucoes/minha-reuniao
 python -m requisitos 2 resposta-turno-2.txt --pasta execucoes/minha-reuniao
-python -m requisitos 3 resposta-turno-3.txt --pasta execucoes/minha-reuniao   # gera o documento
+python -m requisitos 3 resposta-turno-3.txt --pasta execucoes/minha-reuniao        # gera o documento
+python -m requisitos revisao --pasta execucoes/minha-reuniao                       # opcional
+python -m requisitos revisao resposta-revisao.txt --pasta execucoes/minha-reuniao  # documento com o Anexo E
 ```
 
-## O que sai
+## O documento
 
-Na pasta da análise:
-
-- `levantamento-requisitos.md` e `.docx`: o documento padrão (seções 1 a 6 e Anexos A a D, este com o texto de cada fala citada);
-- `levantamento-requisitos-nomes-reais.md` e `.docx`: a mesma coisa com os termos sigilosos de volta (uso interno);
-- `falas-sem-citacao.md`: termos que podem ser erro de transcrição e falas importantes que nenhum item citou;
-- `validacao.md`: resultado da conferência;
-- `requisitos.json`: os três turnos juntos e conferidos.
-
-## Testes
-
-- **Fluxo novo (dezembro de 2026):** testado de ponta a ponta no computador com a resposta real do Gemini gravada para a
-  reunião de exemplo (fluxo anterior), convertida para os três turnos. As 70 citações dessa resposta tinham sido copiadas
-  da transcrição limpa pela antiga etapa de preparação e casaram com a fala crua, sem nenhum erro. Também foram testados
-  os caminhos de erro: citação inventada, trecho ambíguo, resposta cortada no meio do JSON, turno dividido em vários
-  blocos de código, resposta do turno errado e critério apontando para requisito inexistente.
-- **Ainda não medido:** o recall do fluxo novo rodando no Gemini contra os gabaritos (`testes/reuniao-ruptura/` e
-  `testes/forca-de-vendas/`). Os números do fluxo anterior (46 de 46 itens na Ruptura; 37 de 37 regras e 22 de 23
-  pendências na Força de Vendas) **não valem automaticamente** para este fluxo.
-- A limpeza do script tira, nas duas reuniões de teste, só falas que os gabaritos também mandam tirar.
+Seções 1 a 6 (contexto e objetivo, escopo, regras de negócio, requisitos não funcionais, critérios de aceite,
+pendências) e os anexos: A (pontos de atenção), B (cobertura do roteiro), C (notas de rastreabilidade), D (texto de cada
+fala citada) e E (apontamentos da revisão independente, quando ela roda). Sai anonimizado e, para uso interno, com os
+nomes reais.
 
 ## Limites conhecidos
 
-- O uso do Gemini é manual: uma conversa com três pedidos, colando ou baixando cada resposta.
+- O uso do Gemini é manual: uma conversa com três pedidos (mais uma conversa, se fizer a revisão), colando ou baixando
+  cada resposta.
+- As respostas gravadas da demonstração (`demo/gravadas/`) cobrem os três turnos; não há revisão gravada.
+- A revisão foi testada no computador (resposta escrita à mão e cinco erros plantados, todos barrados), mas **ainda não
+  rodou no Gemini**. Falta medir a v4 com e sem revisão contra os gabaritos de `testes/`, em pelo menos 3 rodadas.
+- Sem a revisão, a v4 gera exatamente os mesmos arquivos que a v3 (conferido com as respostas gravadas).
 - Reuniões acima de 2h rodam do mesmo jeito, mas nunca foram medidas contra gabarito. O script avisa.
-- A anonimização troca só o que está em `participantes.md` e `sigilosos.txt`. Nome que ninguém marcou passa; confira as
-  sugestões.
+- A anonimização troca só o que está em `participantes.md` e `sigilosos.txt`. Nome que ninguém marcou passa.
 - Os horários do Google Meet são aproximados: o Meet só marca o horário a cada ~5 minutos.
 - No Windows, o modo ao vivo e a conversão para Word pelo próprio Word foram adaptados, mas não testados numa máquina real.
 
@@ -137,6 +147,4 @@ testes/                     reuniões de teste com gabarito
 ```
 
 Transcrições e execuções (`execucao*/`, `execucoes/`, incluindo as pastas `privado/`) ficam fora do repositório, pelo
-`.gitignore`. A versão de etapas separadas está no repositório [skill-v2](https://github.com/reprateze/skill-v2): no ramo
-`etapas-separadas`, com os mesmos scripts e as mesmas regras de extração desta (três habilidades, uma conversa por
-etapa); no `main`, a versão antiga, com seis habilidades. A diferença está em [COMPARACAO.md](COMPARACAO.md).
+`.gitignore`. O histórico deste repositório começa no do skill-v3, de onde ele foi copiado.

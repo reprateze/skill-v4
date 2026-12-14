@@ -1,13 +1,17 @@
 # Como usar com o Gemini
 
-O fluxo usa uma habilidade só: `requisitos-extracao`. Os scripts rodam no seu computador, entre um turno e outro.
+O fluxo usa duas habilidades: `requisitos-extracao` (o levantamento, numa conversa com três turnos) e
+`requisitos-revisao` (opcional: revisão independente, numa conversa nova). Os scripts rodam no seu computador, entre
+um passo e outro.
 
-## 1. Criar a habilidade (uma vez)
+## 1. Criar as habilidades (uma vez)
 
-No Gemini: Habilidades, Criar, Enviar, e escolha a pasta `gemini/habilidades/requisitos-extracao/`.
+No Gemini: Habilidades, Criar, Enviar, e escolha a pasta `gemini/habilidades/requisitos-extracao/`. Repita com
+`gemini/habilidades/requisitos-revisao/`.
 
-- Se você já tinha as cinco habilidades do fluxo anterior (`requisitos-1-preparacao` até `requisitos-4-documento`),
-  apague-as ou desative-as, para o Gemini não escolher uma delas por engano.
+- Apague ou desative as habilidades das versões anteriores (`requisitos-1-extracao`, `requisitos-2-consolidacao`,
+  `requisitos-3-revisao` e as de `requisitos-1-preparacao` a `requisitos-4-documento`), para o Gemini não escolher
+  uma delas por engano.
 - Use o modelo mais forte disponível (Pro, com raciocínio). O modelo rápido tende a resumir e "consertar" fala.
 - Mudou o `SKILL.md`? Envie a pasta de novo.
 
@@ -23,16 +27,19 @@ cada arquivo baixado. Na mão, os passos são estes:
 | Turno 1 | Gemini, conversa nova | Anexe os arquivos de `enviar/` e peça: `@requisitos-extracao Extraia os requisitos desta reunião. Turno 1: contexto, objetivo, requisitos e pendências.` Depois: `python -m requisitos 1 resposta.txt` |
 | Turno 2 | mesma conversa | `Turno 2: agora os critérios de aceite de todos os requisitos do turno 1.` Depois: `python -m requisitos 2 resposta.txt` |
 | Turno 3 | mesma conversa | `Turno 3: agora o escopo e a cobertura do roteiro.` Depois: `python -m requisitos 3 resposta.txt` (gera o documento) |
+| Revisão (opcional) | Gemini, conversa **nova** | `python -m requisitos revisao` prepara `enviar/` (transcrição, `requisitos.json`, participantes). Anexe e peça: `@requisitos-revisao Revise o levantamento anexado contra a transcrição e aponte os problemas.` Depois: `python -m requisitos revisao resposta.txt` (documento com o Anexo E) |
 
 Dicas que vieram dos testes:
 
-- Chame a habilidade com `@requisitos-extracao` no primeiro pedido. Sem o `@`, o Gemini pode não ativá-la.
+- Chame a habilidade com `@requisitos-extracao` (ou `@requisitos-revisao`) no primeiro pedido. Sem o `@`, o Gemini pode
+  não ativá-la.
+- A revisão precisa de uma conversa **nova**: na mesma conversa do levantamento, ela deixa de ser independente.
 - Cole o pedido com Ctrl+V em vez de digitar: um pedido diferente pode confundir o modelo sobre qual turno é.
 - Antes de uma demonstração, limpe a pasta Downloads.
 
 ## Quando der erro
 
-O fluxo grava `correcao.txt` e já copia o texto. Cole na **mesma conversa**, pegue a nova resposta e rode o mesmo
+O fluxo grava `correcao.txt` e já copia o texto. Cole na **mesma conversa** da resposta que deu erro, pegue a nova resposta e rode o mesmo
 comando de novo. Esse ciclo é normal: é a conferência fazendo o papel de trava.
 
 ## Resposta longa

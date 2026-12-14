@@ -6,6 +6,7 @@ requisitos.ao_vivo (atalho: demo.py) — o fluxo inteiro com o Gemini web, sem d
     python demo.py exemplo                            começa com a reunião de exemplo (participantes e sigilosos prontos)
     python demo.py                                    volta a acompanhar a análise atual (depois de um Ctrl+C)
     python demo.py onde                               mostra onde parou e copia de novo o pedido
+    python demo.py revisao                            depois do documento: revisão independente (opcional), conversa nova
     python demo.py gravada                            plano B: usa a resposta gravada do turno atual (só na reunião de exemplo)
     python demo.py ARQUIVO...                         processa arquivos de resposta e sai (sem acompanhar)
 
@@ -13,6 +14,7 @@ O fluxo tem uma conversa no Gemini, em três turnos (a IA lê a reunião uma vez
   1. Privacidade (no computador): você preenche o papel de cada pessoa e os termos sigilosos; o script anonimiza.
   2. Turno 1: conversa NOVA, cole o pedido, arraste os anexos e baixe o arquivo que o Gemini gerar.
   3. Turnos 2 e 3: na MESMA conversa, cole o pedido e baixe o arquivo.
+  4. Revisão independente (opcional, depois do documento): conversa NOVA, outra habilidade; só aponta (Anexo E).
 O demo.py fica de olho na pasta de downloads: cada arquivo baixado é conferido na hora (resolvedor + validador).
   - Reprovou: a correção fica copiada; cole na MESMA conversa e baixe o arquivo novo.
   - O Gemini respondeu só em texto, sem arquivo: clique em copiar na resposta e aperte Enter no terminal.
@@ -39,13 +41,15 @@ ATUAL = EXECUCOES / ".atual"
 DEMO = RAIZ / "demo"
 
 HABILIDADE = "requisitos-extracao"
+HABILIDADE_REVISAO = "requisitos-revisao"
 PEDIDOS = {
     1: f"@{HABILIDADE} Extraia os requisitos desta reunião. Turno 1: contexto, objetivo, requisitos e pendências.",
     2: "Turno 2: agora os critérios de aceite de todos os requisitos do turno 1.",
     3: "Turno 3: agora o escopo e a cobertura do roteiro.",
+    "revisao": f"@{HABILIDADE_REVISAO} Revise o levantamento anexado contra a transcrição e aponte os problemas.",
 }
 NOMES = {"privacidade": "Privacidade", 1: "Turno 1: requisitos", 2: "Turno 2: critérios", 3: "Turno 3: escopo",
-         "fim": "Documento"}
+         "revisao": "Revisão", "fim": "Documento"}
 EXTENSOES = {".md", ".json", ".txt"}
 
 AO_VIVO = False  # muda as instruções: no modo ao vivo não se digita comando
@@ -90,15 +94,22 @@ def etapa_atual(p):
     for n in (1, 2, 3):
         if not (p / f"turno-{n}.json").exists():
             return n
+    if (p / ".revisao").exists() and not (p / "revisao.json").exists():
+        return "revisao"
     return "fim"
 
 
+def com_revisao(p):
+    return (p / ".revisao").exists() or (p / "revisao.json").exists()
+
+
 def progresso(p, etapa):
-    seq = ["privacidade", 1, 2, 3, "fim"]
-    atual = seq.index(etapa)
+    seq = ["privacidade", 1, 2, 3, "fim"] + (["revisao"] if com_revisao(p) else [])
+    tudo_feito = etapa == "fim" and (p / "revisao.json").exists() == com_revisao(p)
+    atual = len(seq) if tudo_feito else seq.index(etapa)
     itens = []
     for i, e in enumerate(seq):
-        if i < atual or (e == "fim" and etapa == "fim"):
+        if i < atual:
             itens.append(VERDE("[ok] " + NOMES[e]))
         elif i == atual:
             itens.append(NEGRITO(AZUL("[>>] " + NOMES[e])))
@@ -124,6 +135,10 @@ def instruir(p, abrir_pasta=True):
         reais = p / "levantamento-requisitos-nomes-reais.md"
         if reais.exists():
             print(f"   Com os nomes reais (só para uso interno): {reais}")
+        if (p / "revisao.json").exists():
+            print(VERDE("   Com a revisão independente: veja o Anexo E."))
+        else:
+            print(CINZA("   Opcional: revisão independente numa conversa nova (Anexo E): python demo.py revisao"))
         return
     if etapa == "privacidade":
         print(NEGRITO("PRIVACIDADE: você preenche, no computador. Nada foi enviado ao Gemini ainda."))
@@ -137,7 +152,7 @@ def instruir(p, abrir_pasta=True):
     txt = PEDIDOS[n]
     copiou = copiar(txt)
     print(NEGRITO(f"GEMINI, {NOMES[n].upper()}"))
-    if n == 1:
+    if n in (1, "revisao"):
         print(f"   1. Gemini: conversa NOVA, Ctrl+V {'(pedido já copiado)' if copiou else ''}")
         print(f"        {AZUL(txt)}")
         envio = p / "enviar"
@@ -213,7 +228,7 @@ def rodar_passo(p, args):
             continue  # 0 = turno sem trechos novos; "não resolvidas" = a lista de problemas aparece logo abaixo
         linha = re.sub(r"Resolvedor: OK: (\d+) evidências resolvidas.*", r"\1 citações ligadas a falas reais da reunião", linha)
         linha = re.sub(r"Validador \(([^)]*)\): (Resultado: )?", r"Conferência (\1): ", linha)
-        linha = re.sub(r"Revisão: OK: (\d+) fala\(s\)-chave sem citação, (\d+) termo\(s\) a verificar.*",
+        linha = re.sub(r"Falas sem citação: OK: (\d+) fala\(s\)-chave sem citação, (\d+) termo\(s\) a verificar.*",
                        r"Falas importantes sem citação: \1; termos a verificar: \2 (falas-sem-citacao.md)",
                        linha)
         print("   " + linha.strip())
@@ -288,11 +303,28 @@ def processar(p, arquivos):
     instruir(p)
 
 
+def revisao(p):
+    etapa = etapa_atual(p)
+    if etapa == "revisao":  # já pedida antes (ex.: depois de um Ctrl+C): só volta a acompanhar
+        return p
+    if (p / "revisao.json").exists():
+        raise Parar("A revisão independente já foi feita: o documento já tem o Anexo E.\n"
+                    f"Para refazer, apague {p / 'revisao.json'} e rode python demo.py revisao de novo.")
+    if etapa != "fim":
+        raise Parar("A revisão é feita sobre o documento pronto: termine os três turnos antes.")
+    cod, _ = rodar_passo(p, ["revisao"])
+    if cod != 0:
+        raise Parar("Não consegui preparar a revisão (veja acima).")
+    return p
+
+
 def gravada(p):
     """Plano B da demonstração: resposta real do Gemini gravada para a reunião de exemplo."""
     if not (p / ".exemplo").exists():
         raise Parar("As respostas gravadas são só da reunião de exemplo (python demo.py exemplo).")
     etapa = etapa_atual(p)
+    if etapa == "revisao":
+        raise Parar("Não há resposta gravada da revisão (ela é opcional). Rode-a no Gemini ou mostre o documento sem ela.")
     if etapa not in (1, 2, 3):
         raise Parar("Não há resposta gravada para esta etapa." if etapa != "fim" else "A análise já terminou.")
     print(AMARELO(f"[gravada] Usando a resposta gravada do turno {etapa} (demo/gravadas/turno-{etapa}.txt)."))
@@ -396,6 +428,8 @@ def main():
             ao_vivo(nova([str(DEMO / "reuniao-exemplo.txt"), "--nome", "Painel de Ruptura de Estoque"], exemplo=True))
         elif args and args[0] == "onde":
             instruir(pasta_atual())
+        elif args and args[0] == "revisao":
+            ao_vivo(revisao(pasta_atual()))
         elif args and args[0] == "gravada":
             gravada(pasta_atual())
         elif args:
